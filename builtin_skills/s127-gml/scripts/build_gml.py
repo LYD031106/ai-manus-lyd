@@ -22,6 +22,8 @@ import argparse
 import csv
 import json
 import sys
+import xml.etree.ElementTree as ET
+from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -367,6 +369,21 @@ def fmt_pos(pos) -> str:
 # 主构建流程
 # ---------------------------------------------------------------------------
 
+@cache
+def optional_geometry_types() -> frozenset[str]:
+    """从产品 XSD 读取允许省略 geometry 的要素类，未注明 minOccurs 时默认必填。"""
+    path = Path(__file__).resolve().parents[1] / "schemas" / "S127.xsd"
+    try:
+        schema = ET.parse(path)
+    except (OSError, ET.ParseError) as exc:
+        raise ValueError(f"无法读取草稿几何规则 {path}：{exc}") from exc
+    return frozenset(
+        node.attrib["name"].removesuffix("Type")
+        for node in schema.findall("{*}complexType")
+        if node.find(".//{*}element[@name='geometry'][@minOccurs='0']") is not None
+    )
+
+
 def build(doc: dict, assoc_objects: bool = False, *, draft: bool = False):
     warnings.clear()
     ds = doc.get("dataset") or {}
@@ -532,12 +549,13 @@ def build(doc: dict, assoc_objects: bool = False, *, draft: bool = False):
             ]
         elif is_geo:
             warn(f"{ref}（{ftype}）是地理要素但没有 geometry")
-            if draft:
+            if draft and ftype not in optional_geometry_types():
+                # GML template 表示稍后补录，不能用虚构坐标生成图元或数据集范围。
                 primitive = next((kind for kind in ("surface", "curve", "point")
                                   if geometry_allowed(ftype, kind)), "surface")
                 geom_lines = [
                     f"{IND*3}<geometry>",
-                    f'{IND*4}<s100:{primitive}Property nilReason="unknown"/>',
+                    f'{IND*4}<s100:{primitive}Property nilReason="template"/>',
                     f"{IND*3}</geometry>",
                 ]
 
