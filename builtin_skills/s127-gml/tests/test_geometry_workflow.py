@@ -73,7 +73,31 @@ class GeometryWorkflowTest(unittest.TestCase):
         self.assertEqual(route["sourceIndication"]["reportedDate"], "2025-08-12")
         self.assertEqual(len(result["geometries"][anchorage["geometry"]]["exterior"]), 145)
         self.assertIn("禁止捕捞作业", self.report("review.draft.gml"))
-        self.assertIn('nilReason="unknown"', self.report("review.draft.gml"))
+        draft = ET.parse(self.directory / "review.draft.gml")
+        self.assertIsNotNone(draft.find(".//{*}RouteingMeasure/{*}geometry/*[@nilReason='template']"))
+        self.assertIsNotNone(draft.find(f".//{{*}}geometry/*[@{XLINK}href]"))
+
+    def test_draft_omits_optional_geometry_and_keeps_required_geometry_pending(self):
+        self.write_json("seed.json", [
+            feature("area", "VesselTrafficServiceArea", "交管区"),
+            feature("report", "RadioCallingInPoint", "北报告线", attributes={"trafficFlow": 4}),
+            feature("route", "RouteingMeasure", "试验航路", attributes={"categoryOfRouteingMeasure": 4}),
+        ])
+        self.run_script("geometry_workflow.py", "draft", "seed.json", "-o", "data.gml",
+                        "--report", "draft.md")
+        draft = ET.parse(self.directory / "data.draft.gml")
+        for kind in ("VesselTrafficServiceArea", "RadioCallingInPoint"):
+            member = draft.find(f".//{{*}}{kind}")
+            self.assertIsNotNone(member)
+            self.assertIsNone(member.find("{*}geometry"))
+        self.assertIsNone(draft.find(f"{GML}boundedBy"))
+        pending = draft.find(".//{*}RouteingMeasure/{*}geometry/{http://www.iho.int/s100gml/1.0}surfaceProperty")
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending.attrib, {"nilReason": "template"})
+        self.assertIsNone(pending.text)
+        self.assertEqual(len(pending), 0)
+        self.run_script("geometry_workflow.py", "check", "data.draft.gml", "--report", "check.md", code=1)
+        self.assertEqual(self.report("check.md").count("缺少几何，无法作为最终成果"), 3)
 
     def test_bridge_notice_keeps_only_sourced_clearance_and_distinct_names(self):
         self.write_json("seed.json", [
